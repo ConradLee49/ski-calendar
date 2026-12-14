@@ -16,7 +16,9 @@ window.SKI_CONFIG = {
   github: {
     owner: 'ConradLee49',   // 你的 GitHub 用户名
     repo: 'ski-calendar',   // 专门给日历用的仓库名
-    token: '',              // ← 只差这一项：细粒度 PAT，只给这个仓库的 Issues: Read and write
+    // 下面这一项**故意留空**：GitHub 的 push protection 不允许把 token 提交进仓库，
+    // 口令改为在页面里填一次（存在各人浏览器本地），或用 #t=xxx 链接分享。
+    token: '',
     issuePrefix: 'ski-',    // 每个月自动建一个 issue：ski-2026-12
     apiBase: '',            // 高级：一般留空（仅测试/GitHub Enterprise 才填）
   },

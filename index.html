@@ -167,6 +167,15 @@
     <button class="btn ghost" id="todayBtn">回到今天</button>
   </div>
 
+  <div class="bar" id="gateBar" hidden>
+    <div class="field">
+      <label for="gate">共享口令</label>
+      <input id="gate" type="password" placeholder="github_pat_…" autocomplete="off">
+    </div>
+    <button class="btn primary" id="gateSave">保存口令</button>
+    <span class="cnt">口令只存在你自己的浏览器里，不会上传</span>
+  </div>
+
   <div class="month">
     <button class="iconbtn" id="prev" aria-label="上个月">‹</button>
     <h2 id="monthLabel">—</h2>
@@ -190,6 +199,7 @@
       → 别人刷新或等几秒即可看到。同一格可以叠很多人，先到的名字不会被顶掉。
     </div>
     <div id="status"></div>
+    <button class="btn ghost" id="clearTok" hidden style="margin-top:8px">清除已保存的口令</button>
   </div>
 </div>
 
@@ -238,7 +248,23 @@
   const SB = CFG.supabase || {};
   const GH = CFG.github || {};
   const useSupabase = !!(SB.url && SB.key);
-  const useGitHub = !!(GH.owner && GH.repo && GH.token);
+
+  /* ---------- 口令（GitHub token）----------
+     GitHub 的 push protection 不允许把 token 提交进仓库，
+     所以口令只存在每个人自己的浏览器里：
+       · 直接在页面上的输入框粘一次（记住）；
+       · 或者把  #t=xxx  拼在网址后面分享，打开自动保存。 */
+  const LS_TOK = 'ski.gh.token';
+  (function importTokenFromHash() {
+    const m = /(?:^#|&)t=([^&]+)/.exec(location.hash || '');
+    if (!m) return;
+    try {
+      localStorage.setItem(LS_TOK, decodeURIComponent(m[1]).trim());
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch {}
+  })();
+  const TOKEN = ((localStorage.getItem(LS_TOK) || '').trim()) || GH.token || '';
+  const useGitHub = !!(GH.owner && GH.repo && TOKEN);
 
   const supabase = {
     label: 'Supabase',
@@ -310,7 +336,7 @@
   const ghBase = () => `${ghApi}/repos/${GH.owner}/${GH.repo}`;
   const ghHeaders = () => ({
     Accept: 'application/vnd.github+json',
-    Authorization: 'Bearer ' + GH.token,
+    Authorization: 'Bearer ' + TOKEN,
     'X-GitHub-Api-Version': '2022-11-28',
     'Content-Type': 'application/json',
   });
@@ -353,18 +379,27 @@
     return r.json();
   }
 
-  async function ghFindIssue(ym) {
-    if (issueNo.has(ym)) return issueNo.get(ym);
-    const saved = Number(localStorage.getItem('ski.gh.issue.' + ym) || 0);
-    const arr = await ghGet(`${ghBase()}/issues?state=all&per_page=100&sort=created&direction=desc`);
+  async function ghFindIssue(ym, force) {
+    if (!force && issueNo.has(ym)) return issueNo.get(ym);
+    const lsKey = 'ski.gh.issue.' + ym;
+    const saved = Number(localStorage.getItem(lsKey) || 0);
+    const listUrl = `${ghBase()}/issues?state=all&per_page=100&sort=created&direction=desc`;
+    if (force) etags.delete(listUrl);
+    let arr = await ghGet(listUrl);
+    if (!arr && !saved) {                    // 没缓存又碰上 304 → 无条件重取一次
+      etags.delete(listUrl);
+      arr = await ghGet(listUrl);
+    }
     if (arr) {
       const hit = arr.filter((i) => i.title === issueTitle(ym))
         .sort((a, b) => a.number - b.number)[0];          // 万一重复建了，固定用最早那个
       if (hit) {
         issueNo.set(ym, hit.number);
-        localStorage.setItem('ski.gh.issue.' + ym, hit.number);
+        localStorage.setItem(lsKey, hit.number);
         return hit.number;
       }
+      issueNo.delete(ym);
+      localStorage.removeItem(lsKey);
       return 0;
     }
     if (saved) { issueNo.set(ym, saved); return saved; }
@@ -406,9 +441,18 @@
   const github = {
     label: 'GitHub',
     async loadMonth(y, m) {
-      const num = await ghFindIssue(`${y}-${pad(m + 1)}`);
+      const ym = `${y}-${pad(m + 1)}`;
+      let num = await ghFindIssue(ym);
       if (!num) { ghIds = new Map(); return []; }
-      const list = await ghComments(num);
+      let list;
+      try {
+        list = await ghComments(num);
+      } catch (e) {
+        if (!/^GitHub 404/.test(e.message)) throw e;      // 只有 404 才重置月份缓存
+        num = await ghFindIssue(ym, true);
+        if (!num) { ghIds = new Map(); return []; }
+        list = await ghComments(num);
+      }
       if (!list) return null;                       // 没变化，别动现有数据
       const ids = new Map(), rows = [];
       for (const c of list) {
@@ -634,17 +678,41 @@
   loadCache();
   render();
 
-  if (store === localOnly) {
+  const needGate = !!(GH.owner && GH.repo && !TOKEN);
+
+  if (needGate) {
+    $('#gateBar').hidden = false;
+    setSync(false, 'GitHub · 待填口令');
+    $('#tip').innerHTML =
+      '<b>还差一步：</b>数据放在 GitHub 仓库 <b>' + esc(GH.owner) + '/' + esc(GH.repo) + '</b>，' +
+      '需要一次性的<b>共享口令</b>才能读写。把群里那个口令粘到上面「共享口令」框，点保存即可（本机会一直记住）。' +
+      '如果你就是创建者，仍没拿到口令，见 <b>GITHUB.md</b> 第 3 步。';
+    const saveGate = () => {
+      const v = $('#gate').value.trim();
+      if (!v) { toast('先把口令粘进来'); return; }
+      localStorage.setItem(LS_TOK, v);
+      location.reload();
+    };
+    $('#gateSave').onclick = saveGate;
+    $('#gate').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveGate(); });
+  } else if (store === localOnly) {
     setSync(false, '本地预览 · 数据不共享');
-    $('#tip').innerHTML = (GH.owner && GH.repo)
-      ? '<b>还差一步：</b>仓库已经填好（' + esc(GH.owner) + '/' + esc(GH.repo) + '），' +
-        '但 <b>config.js 里的 token 还是空的</b>。按 <b>GITHUB.md</b> 第 3 步生成一个只含 Issues 权限的 token 粘进去，就能多人共享了。'
-      : '<b>当前是本地预览：</b>数据只存在这台设备的浏览器里。要变成大家都能填的共享日历，' +
-        '按 <b>GITHUB.md</b> 建好仓库，把 owner / repo / token 填进 <b>config.js</b>。';
+    $('#tip').innerHTML =
+      '<b>当前是本地预览：</b>数据只存在这台设备的浏览器里，别人看不到。' +
+      '要变成大家都能填的共享日历，按 <b>GITHUB.md</b> 把 owner / repo 填进 <b>config.js</b>。';
   } else {
     refresh(true);
     setInterval(() => { if (!document.hidden) refresh(true); }, POLL);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+    if (store === github) {
+      const btn = $('#clearTok');
+      btn.hidden = false;
+      btn.onclick = () => {
+        localStorage.removeItem(LS_TOK);
+        toast('已清除本机口令');
+        setTimeout(() => location.reload(), 500);
+      };
+    }
   }
 })();
 </script>
