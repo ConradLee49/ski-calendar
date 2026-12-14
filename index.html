@@ -636,9 +636,11 @@
 
   if (store === localOnly) {
     setSync(false, '本地预览 · 数据不共享');
-    $('#tip').innerHTML =
-      '<b>当前是本地预览：</b>数据只存在这台设备的浏览器里。要变成大家都能填的共享日历，' +
-      '按 <b>GITHUB.md</b> 建好仓库，把 owner / repo / token 填进 <b>config.js</b>。';
+    $('#tip').innerHTML = (GH.owner && GH.repo)
+      ? '<b>还差一步：</b>仓库已经填好（' + esc(GH.owner) + '/' + esc(GH.repo) + '），' +
+        '但 <b>config.js 里的 token 还是空的</b>。按 <b>GITHUB.md</b> 第 3 步生成一个只含 Issues 权限的 token 粘进去，就能多人共享了。'
+      : '<b>当前是本地预览：</b>数据只存在这台设备的浏览器里。要变成大家都能填的共享日历，' +
+        '按 <b>GITHUB.md</b> 建好仓库，把 owner / repo / token 填进 <b>config.js</b>。';
   } else {
     refresh(true);
     setInterval(() => { if (!document.hidden) refresh(true); }, POLL);

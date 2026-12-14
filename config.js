@@ -14,11 +14,11 @@
 window.SKI_CONFIG = {
   /* ---------- ① 纯 GitHub（推荐） ---------- */
   github: {
-    owner: '',          // 你的 GitHub 用户名，例如 'lixiaoming'
-    repo: '',           // 专门给日历用的仓库名，例如 'ski-calendar'
-    token: '',          // 细粒度 PAT，只给这个仓库的 Issues: Read and write
-    issuePrefix: 'ski-',// 每个月自动建一个 issue：ski-2026-12
-    apiBase: '',        // 高级：一般留空（仅测试/GitHub Enterprise 才填）
+    owner: 'ConradLee49',   // 你的 GitHub 用户名
+    repo: 'ski-calendar',   // 专门给日历用的仓库名
+    token: '',              // ← 只差这一项：细粒度 PAT，只给这个仓库的 Issues: Read and write
+    issuePrefix: 'ski-',    // 每个月自动建一个 issue：ski-2026-12
+    apiBase: '',            // 高级：一般留空（仅测试/GitHub Enterprise 才填）
   },
 
   /* ---------- ② Supabase（可选，填了会覆盖 github） ---------- */
