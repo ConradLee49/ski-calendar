@@ -3,7 +3,5 @@ server.log
 data.json
 data.backup.json
 *.command
-*.mjs
-deploy.md
-DEPLOY.md
+server.mjs
 supabase.sql
