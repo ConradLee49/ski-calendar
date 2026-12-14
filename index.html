@@ -345,6 +345,7 @@
   const etags = new Map();       // url -> etag（没变化时返回 304，不吃限额）
   let ghIds = new Map();         // '日期|时段|名字' -> 评论 id
   let anonymousRead = false;     // 口令失效后回落到匿名只读
+  let authError = '';            // 被 GitHub 拒绝的原因
 
   function ghError(status, text) {
     const t = String(text || '').replace(/\s+/g, ' ').slice(0, 140);
@@ -373,7 +374,16 @@
     }
     if (r.status === 304) return null;
     // token 过期时，公开仓库仍可匿名读：先让页面能看，只是不能报名
-    if (r.status === 401 && !anonymous) { anonymousRead = true; return ghGet(url, true); }
+    if (r.status === 401 && !anonymous) {
+      anonymousRead = true;
+      authError = '401 Bad credentials（token 无效 / 已过期 / 已撤销）';
+      return ghGet(url, true);
+    }
+    if (r.status === 403 && !anonymous) {
+      const t = await r.text();
+      if (!/rate limit/i.test(t)) authError = '403 ' + t.replace(/\s+/g, ' ').slice(0, 100);
+      throw new Error(ghError(403, t));
+    }
     if (!r.ok) throw new Error(ghError(r.status, await r.text()));
     const tag = r.headers.get('etag');
     if (tag) etags.set(url, tag);
@@ -544,11 +554,22 @@
     try {
       const rows = await store.loadMonth(view.y, view.m);
       if (rows) { mergeMonth(view.y, view.m, rows); saveCache(); render(); }
-      lastError = '';
-      setSync(true, store.label + (anonymousRead ? ' · 只读（口令无效）' : ' · 已同步'));
+      if (anonymousRead) {
+        openGate('口令被 GitHub 拒绝：' + (authError || '401 Bad credentials') +
+                 ' —— 点上面输入框重新粘一个新的 github_pat_… 或 ghp_…');
+        setSync(false, 'GitHub · 口令被拒绝');
+      } else {
+        lastError = '';
+        setSync(true, store.label + ' · 已同步');
+      }
     } catch (e) {
       lastError = e.message;
-      setSync(false, store.label + ' · 未连接');
+      if (authError) {
+        openGate('口令被 GitHub 拒绝：' + authError + ' —— 重新粘一个新的');
+        setSync(false, 'GitHub · 口令被拒绝');
+      } else {
+        setSync(false, store.label + ' · 未连接');
+      }
       if (!silent) toast(e.message);
     } finally {
       busy = false;
@@ -679,53 +700,62 @@
   loadCache();
   render();
 
+  /* ---------- 口令框：始终绑定，需要时才显示 ---------- */
+  const gateMsg = (text, bad) => {
+    const el = $('#gateMsg');
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = bad ? '#C0392B' : '';
+  };
+
+  const openGate = (text) => {
+    const bar = $('#gateBar');
+    if (!bar) return;
+    bar.hidden = false;
+    if (text) gateMsg(text, true);
+  };
+
+  let saving = false;
+  const saveGate = async () => {
+    if (saving) return;
+    const v = ($('#gate').value || '').trim();
+    if (!v) { gateMsg('输入框是空的 —— 先把 github_pat_… / ghp_… 粘进来', true); $('#gate').focus(); return; }
+    saving = true;
+    gateMsg('正在验证口令…');
+    try {
+      const r = await fetch(`${ghApi}/repos/${GH.owner}/${GH.repo}`, {
+        headers: { Authorization: 'Bearer ' + v, Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      });
+      if (r.status === 401) { gateMsg('口令被 GitHub 拒绝（401 Bad credentials）：复制不全 / 已过期 / 已撤销 / 不是这个账号的 token', true); saving = false; return; }
+      if (r.status === 404) { gateMsg('这个口令看不到 ' + GH.owner + '/' + GH.repo + '：细粒度 token 要选 Only select repositories 并勾上 ski-calendar', true); saving = false; return; }
+      if (!r.ok) { gateMsg('GitHub 返回 ' + r.status + '，稍后再试', true); saving = false; return; }
+      localStorage.setItem(LS_TOK, v);
+      anonymousRead = false;
+    } catch (e) {
+      gateMsg('网络错误：' + (e.message || e) + '（换个网络 / 挂梯子再试）', true);
+      saving = false;
+      return;
+    }
+    gateMsg('口令已保存，正在进入…');
+    setTimeout(() => location.reload(), 250);
+  };
+
+  $('#gateSave').onclick = saveGate;
+  $('#gate').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveGate(); });
+  $('#gate').addEventListener('paste', () => {          // 粘进去就自动保存
+    setTimeout(() => { if (($('#gate').value || '').trim().length > 20) saveGate(); }, 60);
+  });
+
   const needGate = !!(GH.owner && GH.repo && !TOKEN);
 
   if (needGate) {
-    $('#gateBar').hidden = false;
+    openGate();
     setSync(false, 'GitHub · 待填口令');
     $('#tip').innerHTML =
       '<b>还差一步：</b>数据放在 GitHub 仓库 <b>' + esc(GH.owner) + '/' + esc(GH.repo) + '</b>，' +
       '需要一次性的<b>共享口令</b>才能读写。把群里那个口令粘到上面「共享口令」框（<b>粘进去就会自动保存</b>）。' +
       '如果你就是创建者，仍没拿到口令，见 <b>GITHUB.md</b> 第 3 步。';
-
-    const msg = (text, bad) => {
-      const el = $('#gateMsg');
-      el.textContent = text;
-      el.style.color = bad ? '#C0392B' : '';
-    };
-
-    let saving = false;
-    const saveGate = async () => {
-      if (saving) return;
-      const v = ($('#gate').value || '').trim();
-      if (!v) { msg('输入框是空的 —— 先把 github_pat_… 粘进来', true); $('#gate').focus(); return; }
-      saving = true;
-      msg('正在验证口令…');
-      try {
-        const r = await fetch(`${ghApi}/repos/${GH.owner}/${GH.repo}`, {
-          headers: { Authorization: 'Bearer ' + v, Accept: 'application/vnd.github+json' },
-          cache: 'no-store',
-        });
-        if (r.status === 401) { msg('口令无效（401）：复制不全、已过期或已被撤销', true); saving = false; return; }
-        if (r.status === 404) { msg('这个口令看不到 ' + GH.owner + '/' + GH.repo + '：检查是否只授权了这一个仓库', true); saving = false; return; }
-        if (!r.ok) { msg('GitHub 返回 ' + r.status + '，稍后再试', true); saving = false; return; }
-        localStorage.setItem(LS_TOK, v);
-      } catch (e) {
-        msg('网络错误：' + (e.message || e) + '（挂梯子/换网络再试）', true);
-        saving = false;
-        return;
-      }
-      msg('口令已保存，正在进入…');
-      setTimeout(() => location.reload(), 250);
-    };
-
-    $('#gateSave').onclick = saveGate;
-    $('#gate').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveGate(); });
-    // 粘进去就自动保存，省掉一次点击
-    $('#gate').addEventListener('paste', () => {
-      setTimeout(() => { if (($('#gate').value || '').trim().length > 20) saveGate(); }, 60);
-    });
   } else if (store === localOnly) {
     setSync(false, '本地预览 · 数据不共享');
     $('#tip').innerHTML =
