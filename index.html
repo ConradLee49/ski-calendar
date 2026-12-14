@@ -724,6 +724,17 @@
     if (saving) return;
     const v = ($('#gate').value || '').trim();
     if (!v) { gateMsg('输入框是空的 —— 先把 github_pat_… / ghp_… 粘进来', true); $('#gate').focus(); return; }
+
+    // 先做形状检查：真 token 只有这两种长度，能挡掉「示例文字」「****掩码」「少复制几位」
+    const okClassic = /^ghp_[A-Za-z0-9]{36}$/.test(v);
+    const okFine = /^github_pat_[A-Za-z0-9_]{60,}$/.test(v);
+    if (!okClassic && !okFine) {
+      gateMsg('这不是一个完整的 token：当前长度 ' + v.length + '，正常应为 40（ghp_…）或 93（github_pat_…）。' +
+              '请回到「Generate token」成功那一屏，点复制图标；不要复制示例文字、网页上的 **** 掩码，也不要手动框选。', true);
+      $('#gate').focus();
+      return;
+    }
+
     saving = true;
     gateMsg('正在验证口令…');
     try {
