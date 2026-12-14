@@ -199,7 +199,9 @@
       → 别人刷新或等几秒即可看到。同一格可以叠很多人，先到的名字不会被顶掉。
     </div>
     <div id="status"></div>
+    <button class="btn ghost" id="diagBtn" hidden style="margin-top:8px">🔍 诊断口令</button>
     <button class="btn ghost" id="clearTok" hidden style="margin-top:8px">清除已保存的口令</button>
+    <span class="cnt" id="ver" style="margin-top:8px"></span>
   </div>
 </div>
 
@@ -211,6 +213,7 @@
   'use strict';
 
   const CFG = window.SKI_CONFIG || {};
+  const VERSION = 'v8';
   const SLOTS = [
     { id: 'am',    label: '上午' },
     { id: 'pm',    label: '下午' },
@@ -697,6 +700,7 @@
   /* ================= 启动 ================= */
   $('#subtitle').textContent = CFG.subtitle || '雪季排班';
   $('#name').value = me;
+  $('#ver').textContent = VERSION;
   loadCache();
   render();
 
@@ -747,6 +751,33 @@
     setTimeout(() => { if (($('#gate').value || '').trim().length > 20) saveGate(); }, 60);
   });
 
+  /* ---------- 诊断：把真实原因印在页面上（不显示 token 本体） ---------- */
+  async function diagnose() {
+    const t = ((localStorage.getItem(LS_TOK) || '').trim()) || GH.token || '';
+    const lines = [
+      '版本 ' + VERSION + '｜仓库 ' + GH.owner + '/' + GH.repo,
+      '口令：长度 ' + t.length + '，开头 ' + (t.slice(0, 11) || '（空）') +
+        '，结尾 …' + (t.slice(-4) || ''),
+    ];
+    const H = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + t };
+    const probe = async (label, url) => {
+      try {
+        const r = await fetch(url, { headers: H, cache: 'no-store' });
+        let msg = label + ' → HTTP ' + r.status;
+        const sc = r.headers.get('x-oauth-scopes');
+        if (sc !== null) msg += '，scopes=[' + sc + ']';
+        if (r.status >= 400) {
+          msg += '，' + (await r.text()).replace(/\s+/g, ' ').slice(0, 90);
+        }
+        lines.push(msg);
+      } catch (e) { lines.push(label + ' → 网络错误：' + (e.message || e)); }
+    };
+    await probe('GET /user', ghApi + '/user');
+    await probe('GET repo', ghBase());
+    await probe('GET issues', ghBase() + '/issues?per_page=1');
+    $('#tip').innerHTML = '<b>诊断结果（截图发我即可）</b><br>' + lines.map(esc).join('<br>');
+  }
+
   const needGate = !!(GH.owner && GH.repo && !TOKEN);
 
   if (needGate) {
@@ -774,6 +805,12 @@
         setTimeout(() => location.reload(), 500);
       };
     }
+  }
+
+  if (GH.owner && GH.repo) {
+    const d = $('#diagBtn');
+    d.hidden = false;
+    d.onclick = diagnose;
   }
 })();
 </script>
