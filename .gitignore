@@ -1,0 +1,9 @@
+dev/
+server.log
+data.json
+data.backup.json
+*.command
+*.mjs
+deploy.md
+DEPLOY.md
+supabase.sql
