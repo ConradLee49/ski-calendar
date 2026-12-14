@@ -170,10 +170,10 @@
   <div class="bar" id="gateBar" hidden>
     <div class="field">
       <label for="gate">共享口令</label>
-      <input id="gate" type="password" placeholder="github_pat_…" autocomplete="off">
+      <input id="gate" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
     </div>
     <button class="btn primary" id="gateSave">保存口令</button>
-    <span class="cnt">口令只存在你自己的浏览器里，不会上传</span>
+    <span class="cnt" id="gateMsg">粘进去就自动保存（口令只存本机浏览器）</span>
   </div>
 
   <div class="month">
@@ -344,6 +344,7 @@
   const issueNo = new Map();     // 'YYYY-MM' -> issue 编号
   const etags = new Map();       // url -> etag（没变化时返回 304，不吃限额）
   let ghIds = new Map();         // '日期|时段|名字' -> 评论 id
+  let anonymousRead = false;     // 口令失效后回落到匿名只读
 
   function ghError(status, text) {
     const t = String(text || '').replace(/\s+/g, ' ').slice(0, 140);
@@ -372,7 +373,7 @@
     }
     if (r.status === 304) return null;
     // token 过期时，公开仓库仍可匿名读：先让页面能看，只是不能报名
-    if (r.status === 401 && !anonymous) return ghGet(url, true);
+    if (r.status === 401 && !anonymous) { anonymousRead = true; return ghGet(url, true); }
     if (!r.ok) throw new Error(ghError(r.status, await r.text()));
     const tag = r.headers.get('etag');
     if (tag) etags.set(url, tag);
@@ -544,7 +545,7 @@
       const rows = await store.loadMonth(view.y, view.m);
       if (rows) { mergeMonth(view.y, view.m, rows); saveCache(); render(); }
       lastError = '';
-      setSync(true, store.label + ' · 已同步');
+      setSync(true, store.label + (anonymousRead ? ' · 只读（口令无效）' : ' · 已同步'));
     } catch (e) {
       lastError = e.message;
       setSync(false, store.label + ' · 未连接');
@@ -685,16 +686,46 @@
     setSync(false, 'GitHub · 待填口令');
     $('#tip').innerHTML =
       '<b>还差一步：</b>数据放在 GitHub 仓库 <b>' + esc(GH.owner) + '/' + esc(GH.repo) + '</b>，' +
-      '需要一次性的<b>共享口令</b>才能读写。把群里那个口令粘到上面「共享口令」框，点保存即可（本机会一直记住）。' +
+      '需要一次性的<b>共享口令</b>才能读写。把群里那个口令粘到上面「共享口令」框（<b>粘进去就会自动保存</b>）。' +
       '如果你就是创建者，仍没拿到口令，见 <b>GITHUB.md</b> 第 3 步。';
-    const saveGate = () => {
-      const v = $('#gate').value.trim();
-      if (!v) { toast('先把口令粘进来'); return; }
-      localStorage.setItem(LS_TOK, v);
-      location.reload();
+
+    const msg = (text, bad) => {
+      const el = $('#gateMsg');
+      el.textContent = text;
+      el.style.color = bad ? '#C0392B' : '';
     };
+
+    let saving = false;
+    const saveGate = async () => {
+      if (saving) return;
+      const v = ($('#gate').value || '').trim();
+      if (!v) { msg('输入框是空的 —— 先把 github_pat_… 粘进来', true); $('#gate').focus(); return; }
+      saving = true;
+      msg('正在验证口令…');
+      try {
+        const r = await fetch(`${ghApi}/repos/${GH.owner}/${GH.repo}`, {
+          headers: { Authorization: 'Bearer ' + v, Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        });
+        if (r.status === 401) { msg('口令无效（401）：复制不全、已过期或已被撤销', true); saving = false; return; }
+        if (r.status === 404) { msg('这个口令看不到 ' + GH.owner + '/' + GH.repo + '：检查是否只授权了这一个仓库', true); saving = false; return; }
+        if (!r.ok) { msg('GitHub 返回 ' + r.status + '，稍后再试', true); saving = false; return; }
+        localStorage.setItem(LS_TOK, v);
+      } catch (e) {
+        msg('网络错误：' + (e.message || e) + '（挂梯子/换网络再试）', true);
+        saving = false;
+        return;
+      }
+      msg('口令已保存，正在进入…');
+      setTimeout(() => location.reload(), 250);
+    };
+
     $('#gateSave').onclick = saveGate;
     $('#gate').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveGate(); });
+    // 粘进去就自动保存，省掉一次点击
+    $('#gate').addEventListener('paste', () => {
+      setTimeout(() => { if (($('#gate').value || '').trim().length > 20) saveGate(); }, 60);
+    });
   } else if (store === localOnly) {
     setSync(false, '本地预览 · 数据不共享');
     $('#tip').innerHTML =
